@@ -1,0 +1,52 @@
+version: '3.8'
+
+services:
+  video-frames-api:
+    image: ghcr.io/abraham-developer/video-frames-api:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+    networks:
+      - cubeark
+    deploy:
+      replicas: 1
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: start-first
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+        window: 120s
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 2048M
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+      labels:
+        - traefik.enable=true
+        - traefik.http.routers.video-frames-api.rule=Host(`video-frames.cubeark.dev`)
+        - traefik.http.routers.video-frames-api.entrypoints=websecure
+        - traefik.http.routers.video-frames-api.tls=true
+        - traefik.http.routers.video-frames-api.tls.certresolver=letsencrypt
+        - traefik.http.services.video-frames-api.loadbalancer.server.port=3000
+        - traefik.http.routers.video-frames-api.middlewares=video-frames-api-headers
+        - traefik.http.middlewares.video-frames-api-headers.headers.customrequestheaders.X-Forwarded-Host=video-frames.cubeark.dev
+        - traefik.http.middlewares.video-frames-api-headers.headers.customrequestheaders.X-Forwarded-Proto=https
+        - traefik.docker.network=cubeark
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+networks:
+  cubeark:
+    external: true
