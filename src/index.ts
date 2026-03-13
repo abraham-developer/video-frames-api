@@ -186,6 +186,149 @@ app.post(
   }
 );
 
+// Ruta para extraer TODOS los frames (scroll-animation compatible)
+app.post(
+  '/extract-all-frames',
+  upload.single('video'),
+  async (req: Request, res: Response) => {
+    try {
+      if (!req.file) {
+        return res.status(400).json({
+          error: 'No se ha proporcionado ningún archivo de video',
+        });
+      }
+
+      // Obtener parámetros del body
+      const { quality = 0, format = 'webp' } = req.body;
+
+      // Validar parámetros
+      const imageQuality = Math.max(1, Math.min(31, Number(quality) || 0));
+
+      if (!['jpg', 'png', 'webp'].includes(format)) {
+        return res.status(400).json({
+          error: 'Formato inválido. Use jpg, png o webp',
+        });
+      }
+
+      // Crear directorio temporal
+      const sessionDir = path.join(tempDir, Date.now().toString());
+      fs.mkdirSync(sessionDir, { recursive: true });
+
+      // Guardar video en archivo temporal
+      const videoPath = path.join(sessionDir, 'input.mp4');
+      fs.writeFileSync(videoPath, req.file.buffer);
+
+      // Directorio para los frames
+      const framesDir = path.join(sessionDir, 'frames');
+      fs.mkdirSync(framesDir, { recursive: true });
+
+      console.log(`🎬 Procesando video (TODOS los frames): ${req.file.originalname}`);
+      console.log(`   • Tamaño: ${(req.file.size / 1024 / 1024).toFixed(2)} MB`);
+      console.log(`   • Calidad: ${imageQuality}`);
+      console.log(`   • Formato: ${format}`);
+
+      // Extraer TODOS los frames usando ffmpeg (vsync 0)
+      const framePattern = path.join(framesDir, `frame_%06d.${format}`);
+
+      await new Promise<void>((resolve, reject) => {
+        ffmpeg(videoPath)
+          .output(framePattern)
+          .outputOptions([
+            '-vsync 0', // Extraer TODOS los frames, sin dropping
+            `-q:v ${imageQuality}`,
+          ])
+          .on('start', (commandLine) => {
+            console.log('🚀 Iniciando extracción de TODOS los frames...');
+          })
+          .on('progress', (progress) => {
+            if (progress.percent) {
+              console.log(`   ⏳ Progreso: ${progress.percent.toFixed(1)}%`);
+            }
+          })
+          .on('end', () => {
+            console.log('✅ Extracción completada');
+            resolve();
+          })
+          .on('error', (err) => {
+            console.error('❌ Error en ffmpeg:', err);
+            reject(err);
+          })
+          .run();
+      });
+
+      // Contar frames extraídos
+      const frameFiles = fs.readdirSync(framesDir).filter(f =>
+        f.endsWith(`.${format}`)
+      );
+      const frameCount = frameFiles.length;
+
+      console.log(`📊 Frames extraídos: ${frameCount}`);
+
+      if (frameCount === 0) {
+        // Limpiar directorio temporal
+        fs.rmSync(sessionDir, { recursive: true, force: true });
+        return res.status(400).json({
+          error: 'No se pudo extraer ningún frame del video',
+        });
+      }
+
+      // Crear ZIP con los frames (scroll-animation compatible: 4 dígitos)
+      console.log('📦 Creando archivo ZIP...');
+      const zip = new AdmZip();
+
+      frameFiles.forEach((file, index) => {
+        const filePath = path.join(framesDir, file);
+        // Usar 4 dígitos en lugar de 6 para scroll-animation
+        const zipEntryName = `frames/frame_${String(index + 1).padStart(4, '0')}.${format}`;
+        zip.addLocalFile(filePath, '', zipEntryName);
+      });
+
+      // Agregar archivo de metadatos (scroll-animation compatible)
+      const metadata = {
+        videoFile: req.file.originalname,
+        resolution: {
+          width: null,
+          height: null,
+        },
+        frameRate: null,
+        frameCount,
+        extractedAt: new Date().toISOString(),
+      };
+      zip.addFile('metadata.json', Buffer.from(JSON.stringify(metadata, null, 2)));
+
+      // Generar buffer del ZIP
+      const zipBuffer = zip.toBuffer();
+
+      // Convertir a base64
+      const zipBase64 = zipBuffer.toString('base64');
+
+      console.log(`✅ ZIP creado: ${(zipBuffer.length / 1024 / 1024).toFixed(2)} MB`);
+
+      // Limpiar directorio temporal
+      fs.rmSync(sessionDir, { recursive: true, force: true });
+
+      // Responder con el ZIP en base64
+      res.json({
+        success: true,
+        metadata: {
+          frameCount,
+          format,
+          quality: imageQuality,
+          originalSize: req.file.size,
+          zipSize: zipBuffer.length,
+        },
+        data: zipBase64,
+      });
+    } catch (error) {
+      console.error('❌ Error procesando video:', error);
+      res.status(500).json({
+        error: 'Error procesando el video',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  }
+);
+
 // Ruta de documentación
 app.get('/', (req: Request, res: Response) => {
   res.json({
@@ -194,12 +337,14 @@ app.get('/', (req: Request, res: Response) => {
     endpoints: {
       health: 'GET /health',
       extractFrames: 'POST /extract-frames',
+      extractAllFrames: 'POST /extract-all-frames',
     },
     extractFrames: {
       method: 'POST',
       contentType: 'multipart/form-data',
+      description: 'Extrae frames a intervalos específicos',
       body: {
-        video: 'File (video MP4)',
+        video: 'File (video MP4) - REQUERIDO',
         interval: 'Number (opcional, default: 1) - Segundos entre frames',
         quality: 'Number (opcional, default: 2) - Calidad 1-31 (menor es mejor)',
         format: 'String (opcional, default: webp) - jpg, png o webp',
@@ -210,6 +355,27 @@ app.get('/', (req: Request, res: Response) => {
           frameCount: 'Number',
           format: 'String',
           interval: 'Number',
+          quality: 'Number',
+          originalSize: 'Number',
+          zipSize: 'Number',
+        },
+        data: 'String (base64 del ZIP)',
+      },
+    },
+    extractAllFrames: {
+      method: 'POST',
+      contentType: 'multipart/form-data',
+      description: 'Extrae TODOS los frames del video (compatible con scroll-animation)',
+      body: {
+        video: 'File (video MP4) - REQUERIDO',
+        quality: 'Number (opcional, default: 0) - Calidad 1-31 (menor es mejor)',
+        format: 'String (opcional, default: webp) - jpg, png o webp',
+      },
+      response: {
+        success: 'Boolean',
+        metadata: {
+          frameCount: 'Number',
+          format: 'String',
           quality: 'Number',
           originalSize: 'Number',
           zipSize: 'Number',

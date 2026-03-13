@@ -1,0 +1,10 @@
+# Ignore extracted frames
+frames/*.webp
+frames/*.png
+frames/*.jpg
+
+# Ignore metadata
+frames/metadata.json
+
+# Keep structure
+!.gitkeep

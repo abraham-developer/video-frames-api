@@ -1,0 +1,23 @@
+{
+  "name": "scroll-frame-animation",
+  "version": "1.0.0",
+  "description": "Scroll-driven frame animation like Apple's product pages",
+  "scripts": {
+    "serve": "npx serve . -p 3000",
+    "extract": "bash extract-frames.sh",
+    "dev": "npx serve . -p 3000 --cors"
+  },
+  "keywords": [
+    "animation",
+    "scroll",
+    "video",
+    "frames",
+    "webp",
+    "canvas"
+  ],
+  "author": "",
+  "license": "MIT",
+  "devDependencies": {
+    "serve": "^14.2.1"
+  }
+}
